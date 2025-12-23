@@ -16,10 +16,50 @@ from mamba_ssm.utils.generation import GenerationMixin
 from mamba_ssm.utils.hf import load_config_hf, load_state_dict_hf
 
 try:
-    from mamba_ssm.ops.triton.layernorm import RMSNorm, layer_norm_fn, rms_norm_fn
+    from mamba_ssm.ops.triton.layernorm import RMSNorm as TritonRMSNorm
+    from mamba_ssm.ops.triton.layernorm import layer_norm_fn as triton_layer_norm_fn
+    from mamba_ssm.ops.triton.layernorm import rms_norm_fn as triton_rms_norm_fn
+    RMSNorm = TritonRMSNorm
+    layer_norm_fn = triton_layer_norm_fn
+    rms_norm_fn = triton_rms_norm_fn
+    TRITON_AVAILABLE = True
 except ImportError:
-    RMSNorm, layer_norm_fn, rms_norm_fn = None, None, None
+    TRITON_AVAILABLE = False
+    print("Warning: Triton not available. Using PyTorch native implementations.")
 
+'''torch RMSNorm'''
+class RMSNorm(nn.Module):
+    def __init__(self, hidden_size, eps=1e-5, device=None, dtype=None):
+        super().__init__()
+        self.eps = eps
+        self.weight = nn.Parameter(torch.ones(hidden_size, device=device, dtype=dtype))
+        self.bias = None  
+
+    def forward(self, x):
+        variance = x.pow(2).mean(-1, keepdim=True)
+        x = x * torch.rsqrt(variance + self.eps)
+        return x * self.weight
+    
+def layer_norm_fn(x, weight, bias=None, eps=1e-5, residual=None, prenorm=False, residual_in_fp32=False, device=None, dtype=None):
+    if residual is not None:
+        x = x + residual.to(x.dtype)
+    ln = nn.LayerNorm(x.shape[-1], eps=eps, elementwise_affine=False, device=x.device, dtype=x.dtype)
+    out = ln(x)
+    if weight is not None:
+        out = out * weight
+    if bias is not None:
+        out = out + bias
+    return (out, x) if prenorm else out
+
+def rms_norm_fn(x, weight, bias=None, eps=1e-5, residual=None, prenorm=False, residual_in_fp32=False, device=None, dtype=None):
+    if residual is not None:
+        x = x + residual.to(x.dtype)
+    variance = x.pow(2).mean(-1, keepdim=True)
+    x_normed = x * torch.rsqrt(variance + eps)
+    out = x_normed * weight
+    if bias is not None:
+        out = out + bias
+    return (out, x) if prenorm else out
 
 def create_block(
     d_model,
@@ -32,6 +72,7 @@ def create_block(
     device=None,
     dtype=None,
 ):
+    fused_add_norm = False
     if ssm_cfg is None:
         ssm_cfg = {}
     factory_kwargs = {"device": device, "dtype": dtype}
@@ -101,6 +142,8 @@ class MixerModel(nn.Module):
         factory_kwargs = {"device": device, "dtype": dtype}
         super().__init__()
         self.residual_in_fp32 = residual_in_fp32
+
+        fused_add_norm = False
 
         self.embedding = nn.Embedding(vocab_size, d_model, **factory_kwargs)
 

@@ -23,9 +23,52 @@ except ImportError:
     selective_state_update = None
 
 try:
-    from mamba_ssm.ops.triton.layernorm import RMSNorm, layer_norm_fn, rms_norm_fn
+    from mamba_ssm.ops.triton.layernorm import RMSNorm as TritonRMSNorm
+    from mamba_ssm.ops.triton.layernorm import layer_norm_fn as triton_layer_norm_fn
+    from mamba_ssm.ops.triton.layernorm import rms_norm_fn as triton_rms_norm_fn
+    RMSNorm = TritonRMSNorm
+    layer_norm_fn = triton_layer_norm_fn
+    rms_norm_fn = triton_rms_norm_fn
+    TRITON_AVAILABLE = True
 except ImportError:
-    RMSNorm, layer_norm_fn, rms_norm_fn = None, None, None
+    TRITON_AVAILABLE = False
+    print("Warning: Triton not available. Using PyTorch native implementations.")
+
+'''torch RMSNorm'''
+class RMSNorm(nn.Module):
+    def __init__(self, hidden_size, eps=1e-5, device=None, dtype=None):
+        super().__init__()
+        self.eps = eps
+        self.weight = nn.Parameter(torch.ones(hidden_size, device=device, dtype=dtype))
+        self.bias = None  
+
+    def forward(self, x):
+        variance = x.pow(2).mean(-1, keepdim=True)
+        x = x * torch.rsqrt(variance + self.eps)
+        return x * self.weight
+
+def layer_norm_fn(x, weight, bias=None, eps=1e-5, residual=None, prenorm=False, residual_in_fp32=False, **kwargs):
+    if residual is not None:
+        x = x + residual.to(x.dtype)
+    ln = nn.LayerNorm(x.shape[-1], eps=eps, elementwise_affine=False, device=x.device, dtype=x.dtype)
+    out = ln(x)
+    if weight is not None:
+        out = out * weight
+    if bias is not None:
+        out = out + bias
+    return (out, x) if prenorm else out
+
+def rms_norm_fn(x, weight, bias=None, eps=1e-5, residual=None, prenorm=False, residual_in_fp32=False, **kwargs):
+    if residual is not None:
+        x = x + residual.to(x.dtype)
+    variance = x.pow(2).mean(-1, keepdim=True)
+    x_normed = x * torch.rsqrt(variance + eps)
+    out = x_normed * weight
+    if bias is not None:
+        out = out + bias
+    return (out, x) if prenorm else out
+
+print("Warning: Triton not available. Using PyTorch native RMSNorm and layernorm functions.")
 
 
 class Mamba(nn.Module):
@@ -198,14 +241,15 @@ class Mamba(nn.Module):
                 delta_softplus=True,
                 return_last_state=ssm_state is not None,
             )
-            print(f"******y.shape={y.shape}")
+            # print(f"******y.shape={y.shape}")
             if ssm_state is not None:
                 y, last_state = y
                 ssm_state.copy_(last_state)
             y = rearrange(y, "b d l -> b l d")
-            print(f"******y.shape after rearrange={y.shape}")
+            # print(f"******y.shape after rearrange={y.shape}")
             out = self.out_proj(y)
-            print(f"******final out.shape={out.shape}")
+            # print(f"******final out.shape={out.shape}")
+
         return out
 
     def step(self, hidden_states, conv_state, ssm_state):

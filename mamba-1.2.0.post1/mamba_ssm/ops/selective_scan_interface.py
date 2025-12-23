@@ -21,7 +21,7 @@ class SelectiveScanFn(torch.autograd.Function):
     @staticmethod
     def forward(ctx, u, delta, A, B, C, D=None, z=None, delta_bias=None, delta_softplus=False,
                 return_last_state=False):
-        print("1")
+
         if u.stride(-1) != 1:
             u = u.contiguous()
         if delta.stride(-1) != 1:
@@ -40,12 +40,11 @@ class SelectiveScanFn(torch.autograd.Function):
         if C.dim() == 3:
             C = rearrange(C, "b dstate l -> b 1 dstate l")
             ctx.squeeze_C = True
+        
         out, x, *rest = selective_scan_sdaa.fwd(u, delta, A, B, C, D, z, delta_bias, delta_softplus)
-        print(f"out shape={out.shape}")
-        print(f"x shape={x.shape}")
+
         ctx.delta_softplus = delta_softplus
         ctx.has_z = z is not None
-#        last_state = x[:, :, -1, 1::2]  # (batch, dim, dstate)
         batch_size, dim, seqlen = u.shape
         dstate = A.shape[-1]
         n_chunks = x.numel() // (2 * batch_size * dstate * dim)
@@ -57,7 +56,6 @@ class SelectiveScanFn(torch.autograd.Function):
         else:
             ctx.save_for_backward(u, delta, A, B, C, D, z, delta_bias, x, out)
             out_z = rest[0]
-            print(f"out_z shape={out_z.shape}")
             return out_z if not return_last_state else (out_z, last_state)
 
     @staticmethod
@@ -178,7 +176,6 @@ class MambaInnerFn(torch.autograd.Function):
         """
              xz: (batch, dim, seqlen)
         """
-        print("2")
         assert causal_conv1d_sdaa is not None, "causal_conv1d_sdaa is not available. Please install causal-conv1d."
         assert checkpoint_lvl in [0, 1]
         L = xz.shape[-1]

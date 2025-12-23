@@ -19,22 +19,33 @@
 ### 2.2 构建环境
 
 所使用的环境下已经包含PyTorch框架虚拟环境。
-1. 执行以下命令，启动虚拟环境。
+1. 启动相应虚拟环境并确定torch_sdaa库版本可用。
     ```
+    conda env list
     conda activate torch_env
     ```
     
 3. 安装mamba_ssm。
     ```
-    cd mamba/mamba-1.2.0.post1
-    source /opt/tecoai/setvars.sh
-    export LD_LIBRARY_PATH=./selective_lib/lib:$LD_LIBRARY_PATH
-    python setup.py develop
+    cd mamba
+    pip install mamba-1.2.0.post1/dist/mamba_ssm-1.2.0.post1-cp310-cp310-linux_x86_64.whl 
     ```
+
+3. 切换sdaa backend。
+
+   ```
+   source /opt/tecoai/setvars.sh
+   ```
+
+4. （可选）若custom库不可用，更新最新版本或使用本地custom库
+
+   ```
+   export LD_LIBRARY_PATH=./mamba-1.2.0.post1/tecocustom/lib:$LD_LIBRARY_PATH
+   ```
 
 ### 2.3 mamba使用
 
-见readme_en.md
+详见readme_en.md
 
 ### 2.4 后续更新与支持
 
